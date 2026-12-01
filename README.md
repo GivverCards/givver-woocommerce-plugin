@@ -34,6 +34,14 @@ You'll need to provide credentials from your Givver Dashboard:
 | **Test Secret API Key (Admin API)** | Used for server-side API calls in Test mode|
 | **Sandbox / Test Mode** | Sandbox or Production mode |
 
+## Updating to 1.0.2
+
+No new settings.
+
+- WordPress admin shows an error notice when Givver can't confirm payments: the Secret API Key is missing or rejected, or the payment webhook isn't registered. Until it's fixed, paid orders stay "Pending payment".
+- The "Finalizing your order…" popup checks the order status with a `POST` request that page caches (e.g. Cloudflare "Cache Everything") don't store. Before, a cached "not paid yet" answer could keep the popup open forever.
+- The popup stops after 4 minutes and tells the customer they'll get an email once the order is confirmed.
+
 ## Updating to 1.0.1
 
 No new settings. The plugin now keeps the Givver webhook in the store that matches the current Secret API key:

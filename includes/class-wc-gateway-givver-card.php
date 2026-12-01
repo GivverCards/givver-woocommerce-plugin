@@ -78,6 +78,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
 
         if ( '' === $reason ) {
             if ( ! $verify ) {
+                Givver_Webhook::clear_setup_error();
                 return true;
             }
             $reason = 'settings saved';
@@ -89,7 +90,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
         $existing = $api->get_webhooks();
         if ( is_wp_error( $existing ) ) {
             $this->log( 'ensure_webhook get_webhooks error: ' . $existing->get_error_message(), 'error' );
-            return false;
+            return $this->webhook_setup_failed( $mode, $existing );
         }
 
         $endpoints = isset( $existing['webhook_endpoints'] ) && is_array( $existing['webhook_endpoints'] )
@@ -106,8 +107,9 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
         }
 
         if ( $match && ! empty( $match['id'] ) ) {
-            if ( ! $this->ensure_remote_webhook_state( $api, $match ) ) {
-                return false;
+            $updated = $this->ensure_remote_webhook_state( $api, $match );
+            if ( is_wp_error( $updated ) ) {
+                return $this->webhook_setup_failed( $mode, $updated );
             }
 
             // Endpoint ids are unique, so finding the stored id with the current key
@@ -115,6 +117,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
             $stored_id = isset( $stored['id'] ) ? (string) $stored['id'] : '';
             if ( ! $force && ! empty( $stored['secret'] ) && $stored_id === (string) $match['id'] ) {
                 Givver_Webhook::save_for_mode( $mode, $match['id'], $stored['secret'], $webhook_url, self::WEBHOOK_EVENTS, $key_fingerprint );
+                Givver_Webhook::clear_setup_error();
                 $this->log( 'ensure_webhook kept endpoint ' . $match['id'] . ' and its secret', 'info' );
                 return true;
             }
@@ -125,9 +128,10 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
             if ( is_wp_error( $rotated ) || empty( $rotated['secret'] ) ) {
                 $message = is_wp_error( $rotated ) ? $rotated->get_error_message() : 'missing secret';
                 $this->log( 'ensure_webhook rotate error: ' . $message, 'error' );
-                return false;
+                return $this->webhook_setup_failed( $mode, is_wp_error( $rotated ) ? $rotated : $message );
             }
             Givver_Webhook::save_for_mode( $mode, $match['id'], $rotated['secret'], $webhook_url, self::WEBHOOK_EVENTS, $key_fingerprint );
+            Givver_Webhook::clear_setup_error();
             $this->log( 'ensure_webhook rotated secret for endpoint ' . $match['id'], 'info' );
             return true;
         }
@@ -140,19 +144,38 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
         );
         if ( is_wp_error( $result ) ) {
             $this->log( 'ensure_webhook create error: ' . $result->get_error_message(), 'error' );
-            return false;
+            return $this->webhook_setup_failed( $mode, $result );
         }
 
         $endpoint_id = isset( $result['webhook_endpoint']['id'] ) ? $result['webhook_endpoint']['id'] : '';
         $secret      = isset( $result['secret'] ) ? $result['secret'] : '';
         if ( ! $endpoint_id || ! $secret ) {
             $this->log( 'ensure_webhook create response missing id or secret', 'error' );
-            return false;
+            return $this->webhook_setup_failed( $mode, 'missing id or secret' );
         }
 
         Givver_Webhook::save_for_mode( $mode, $endpoint_id, $secret, $webhook_url, self::WEBHOOK_EVENTS, $key_fingerprint );
+        Givver_Webhook::clear_setup_error();
         $this->log( 'ensure_webhook created endpoint ' . $endpoint_id . ' for ' . $webhook_url, 'info' );
         return true;
+    }
+
+    /**
+     * Save the registration error for the admin notice.
+     *
+     * @param string          $mode
+     * @param WP_Error|string $error
+     * @return false
+     */
+    protected function webhook_setup_failed( $mode, $error ) {
+        if ( is_wp_error( $error ) ) {
+            $data   = $error->get_error_data();
+            $status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
+            Givver_Webhook::save_setup_error( $mode, $error->get_error_message(), $status );
+        } else {
+            Givver_Webhook::save_setup_error( $mode, (string) $error );
+        }
+        return false;
     }
 
     /**
@@ -161,7 +184,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
      *
      * @param Givver_API_Client $api
      * @param array             $endpoint
-     * @return bool
+     * @return true|WP_Error
      */
     protected function ensure_remote_webhook_state( $api, $endpoint ) {
         $fields = array();
@@ -181,7 +204,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
         $updated = $api->update_webhook( $endpoint['id'], $fields );
         if ( is_wp_error( $updated ) ) {
             $this->log( 'ensure_webhook update endpoint error: ' . $updated->get_error_message(), 'error' );
-            return false;
+            return $updated;
         }
 
         if ( isset( $fields['events'] ) ) {
@@ -647,6 +670,15 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
             return;
         }
 
+        // The poll window is over: the status endpoint would never report completion.
+        if ( ! get_transient( 'givver_return_poll_' . $order_id ) ) {
+            if ( 'yes' === $order->get_meta( '_givver_pending_confirm' ) ) {
+                $order->delete_meta_data( '_givver_pending_confirm' );
+                $order->save();
+            }
+            return;
+        }
+
         self::$popup_rendered = true;
         $this->log( 'show_order_received_popup for order ' . $order_id, 'info' );
         $this->render_confirmation_popup( $order_id );
@@ -691,6 +723,13 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
                 <div class="givver-card givver-finalizing" id="givver-finalizing">
                     <div class="givver-loader" aria-hidden="true"></div>
                     <p class="givver-finalizing-text"><?php esc_html_e( 'Finalizing your order and updating inventory...', 'givver-woocommerce' ); ?></p>
+                </div>
+
+                <div class="givver-card givver-timeout" id="givver-timeout">
+                    <p class="givver-finalizing-text"><?php esc_html_e( 'We are still confirming your payment. You will receive an email as soon as your order is confirmed.', 'givver-woocommerce' ); ?></p>
+                    <button type="button" class="givver-confirm-btn" id="givver-timeout-close">
+                        <?php esc_html_e( 'Close', 'givver-woocommerce' ); ?>
+                    </button>
                 </div>
             </div>
         </div>
@@ -811,6 +850,9 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
 
             .givver-overlay .givver-finalizing { display: none; }
             .givver-overlay .givver-finalizing.is-active { display: block; }
+            .givver-overlay .givver-timeout { display: none; }
+            .givver-overlay .givver-timeout.is-active { display: block; }
+            .givver-overlay .givver-timeout .givver-finalizing-text { margin-bottom: 1.5rem; }
             .givver-overlay .givver-confirm { display: block; }
             .givver-overlay .givver-confirm.is-hidden { display: none; }
 
@@ -847,6 +889,10 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
             (function() {
                 var statusUrl = <?php echo wp_json_encode( $status_url ); ?>;
                 var pollInterval = 2000;
+                // Stop before the server-side poll window (5 minutes) closes.
+                var pollTimeout = 4 * 60 * 1000;
+                var pollTimer = null;
+                var pollStartedAt = 0;
                 var countdownTotal = 5;
                 var countdownSeconds = countdownTotal;
                 var confirmed = false;
@@ -858,6 +904,8 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
                 var confirmBtn = document.getElementById('givver-confirm-btn');
                 var countdownEl = document.getElementById('givver-countdown');
                 var countdownBar = document.getElementById('givver-countdown-bar');
+                var timeoutSection = document.getElementById('givver-timeout');
+                var timeoutCloseBtn = document.getElementById('givver-timeout-close');
 
                 document.body.classList.add('givver-confirm-open');
 
@@ -872,11 +920,35 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
                     window.location.replace(url.toString());
                 }
 
+                function closeOverlay() {
+                    overlay.parentNode.removeChild(overlay);
+                    document.body.classList.remove('givver-confirm-open');
+                }
+
+                function stopPolling() {
+                    if (pollTimer) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                    }
+                }
+
+                function showTimeout() {
+                    stopPolling();
+                    finalizingSection.classList.remove('is-active');
+                    timeoutSection.classList.add('is-active');
+                }
+
                 function checkStatus() {
-                    fetch(statusUrl)
+                    if (Date.now() - pollStartedAt > pollTimeout) {
+                        showTimeout();
+                        return;
+                    }
+                    // POST + no-store: page caches (e.g. Cloudflare "Cache Everything") must not answer for the order.
+                    fetch(statusUrl, { method: 'POST', cache: 'no-store', credentials: 'same-origin' })
                         .then(function(r) { return r.json(); })
                         .then(function(data) {
                             if (data.completed || data.failed) {
+                                stopPolling();
                                 refreshThankYouPage();
                             }
                         })
@@ -886,8 +958,9 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
                 }
 
                 function startPolling() {
+                    pollStartedAt = Date.now();
                     checkStatus();
-                    setInterval(checkStatus, pollInterval);
+                    pollTimer = setInterval(checkStatus, pollInterval);
                 }
 
                 function confirmTransaction() {
@@ -918,6 +991,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
                 }, 1000);
 
                 confirmBtn.addEventListener('click', confirmTransaction);
+                timeoutCloseBtn.addEventListener('click', closeOverlay);
             })();
         </script>
         <?php
@@ -927,6 +1001,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
      * AJAX handler: returns order status for the confirmation popup poll.
      */
     public function ajax_order_status() {
+        nocache_headers();
         $order_id = absint( $_GET['order_id'] ?? 0 );
         if ( ! $order_id ) {
             wp_send_json( array( 'completed' => false, 'status' => '' ) );
