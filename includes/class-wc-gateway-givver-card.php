@@ -309,6 +309,8 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
 
             // Pass billing params to payment form (from checkout form / order).
             $billing_params = array_filter(array(
+                'first-name'     => $order->get_billing_first_name(),
+                'last-name'      => $order->get_billing_last_name(),
                 'email'          => $order->get_billing_email(),
                 'phone-number'   => $order->get_billing_phone(),
                 'street-address' => $order->get_billing_address_1(),

@@ -34,6 +34,12 @@ You'll need to provide credentials from your Givver Dashboard:
 | **Test Secret API Key (Admin API)** | Used for server-side API calls in Test mode|
 | **Sandbox / Test Mode** | Sandbox or Production mode |
 
+## Updating to 1.0.3
+
+No new settings.
+
+- Payment Form: allow to pass first name / last name as query parameters
+
 ## Updating to 1.0.2
 
 No new settings.
