@@ -3,7 +3,7 @@
  * Plugin Name: Givver Payment Gateway for WooCommerce
  * Description: Givver payment gateway for WooCommerce (Credit Cards).
  * Author: Givver
- * Version: 1.0.3
+ * Version: 1.0.4
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * WC requires at least: 4.0
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'GIVVER_WC_VERSION', '1.0.3' );
+define( 'GIVVER_WC_VERSION', '1.0.4' );
 define( 'GIVVER_WC_PLUGIN_FILE', __FILE__ );
 define( 'GIVVER_WC_PLUGIN_PATH', plugin_dir_path( __FILE__ ) );
 define( 'GIVVER_WC_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -60,6 +60,8 @@ function givver_wc_init() {
 
     // Warn the merchant when paid orders cannot be confirmed by the webhook.
     add_action( 'admin_notices', 'givver_wc_webhook_admin_notice' );
+
+    add_action( 'template_redirect', array( 'WC_Gateway_Givver_Card', 'redirect_paid_order_pay' ) );
 }
 
 /**
