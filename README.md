@@ -34,6 +34,12 @@ You'll need to provide credentials from your Givver Dashboard:
 | **Test Secret API Key (Admin API)** | Used for server-side API calls in Test mode|
 | **Sandbox / Test Mode** | Sandbox or Production mode |
 
+## Updating to 1.0.4
+
+No new settings.
+
+- After a declined attempt, a successful payment for the same order now ends on the order confirmation. Before, the "Finalizing your order…" popup stopped on the declined attempt's status and showed the failed order page, and its Pay button led to "This order's status is "Processing" - it cannot be paid for."
+
 ## Updating to 1.0.3
 
 No new settings.

@@ -650,6 +650,32 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
         exit;
     }
 
+    public static function redirect_paid_order_pay() {
+        if ( ! function_exists( 'is_wc_endpoint_url' ) || ! is_wc_endpoint_url( 'order-pay' ) ) {
+            return;
+        }
+        $order_id = absint( get_query_var( 'order-pay' ) );
+        $key      = isset( $_GET['key'] ) ? sanitize_text_field( wp_unslash( $_GET['key'] ) ) : '';
+        $url      = self::paid_order_received_url( $order_id ? wc_get_order( $order_id ) : false, $key );
+        if ( '' === $url ) {
+            return;
+        }
+        wp_safe_redirect( $url );
+        exit;
+    }
+
+    public static function paid_order_received_url( $order, $key ) {
+        if ( ! $order || 'givver_card' !== $order->get_payment_method() || ! $order->is_paid() ) {
+            return '';
+        }
+        $order_key = (string) $order->get_order_key();
+        $key       = (string) $key;
+        if ( '' === $key || strlen( $key ) !== strlen( $order_key ) || ! hash_equals( $order_key, $key ) ) {
+            return '';
+        }
+        return $order->get_checkout_order_received_url();
+    }
+
     /**
      * Shows the confirmation popup on the order received page after payment redirect.
      *
@@ -949,7 +975,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
                     fetch(statusUrl, { method: 'POST', cache: 'no-store', credentials: 'same-origin' })
                         .then(function(r) { return r.json(); })
                         .then(function(data) {
-                            if (data.completed || data.failed) {
+                            if (data.completed) {
                                 stopPolling();
                                 refreshThankYouPage();
                             }
@@ -1020,7 +1046,7 @@ class WC_Gateway_Givver_Card extends WC_Gateway_Givver_Base {
         $completed = in_array( $status, array( 'processing', 'completed' ), true );
         $failed    = in_array( $status, array( 'failed', 'cancelled' ), true );
         $from_popup = isset( $_GET['from_popup'] ) && '1' === $_GET['from_popup'];
-        if ( ( $completed || $failed ) && $from_popup ) {
+        if ( $completed && $from_popup ) {
             delete_transient( 'givver_return_poll_' . $order_id );
             $order->delete_meta_data( '_givver_pending_confirm' );
             $order->save();
